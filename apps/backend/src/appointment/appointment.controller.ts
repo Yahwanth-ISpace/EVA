@@ -22,9 +22,8 @@ import { JwtAuthGuard } from 'src/auth/guards/jwtAuthGuard';
 import { AppointmentDetailsDto } from './dto/appointment-details.dto';
 import { SaveEligibilityDto } from './dto/save-eligibility.dto';
 import { TwilioService } from 'src/twilio/twilio.service';
-import { AgentStatus } from 'src/prisma/enums';
-import { PrismaService } from 'src/prisma/prisma.service';
-import { AgentDto } from 'src/schedular/dto/agent.dto';
+import { MediaStreamHandlerService } from 'src/twilio/media-stream.handler';
+import { SchedulerService } from 'src/schedular/scheduler.service';
 import { Roles } from 'src/auth/decorators/roles.decorator';
 import { TwilioWebhook } from 'src/auth/decorators/twilio-webhook.decorator';
 
@@ -45,8 +44,12 @@ export class AppointmentController {
   private readonly logger = new Logger(AppointmentController.name);
   constructor(
     private readonly appointmentService: AppointmentService,
+    @Inject(forwardRef(() => TwilioService))
     private readonly twilioService: TwilioService,
-    private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => MediaStreamHandlerService))
+    private readonly mediaStreamHandlerService: MediaStreamHandlerService,
+    @Inject(forwardRef(() => SchedulerService))
+    private readonly schedulerService: SchedulerService,
   ) {}
 
   @Post()
@@ -67,35 +70,41 @@ export class AppointmentController {
   @TwilioWebhook()
   @HttpCode(200)
   async statusCallback(@Body() body: any) {
-    const callSid = String(body?.CallSid ?? '');
+    const callSid = String(body?.CallSid ?? '').trim();
     const callStatus = String(body?.CallStatus ?? '').toLowerCase();
     this.logger.log(`Status callback sid=${callSid} status=${callStatus}`);
     if (!TWILIO_TERMINAL_CALL_STATUSES.has(callStatus)) {
       return { success: true };
     }
 
-    const context = this.twilioService.getStreamContextForCall(body.CallSid);
+    this.mediaStreamHandlerService.cleanupCallState(callSid);
+
+    const context = this.twilioService.getStreamContextForCall(callSid);
 
     if (!context) {
-      this.logger.warn(`No stream context found for ${body.CallSid}`);
+      this.logger.warn(`No stream context found for ${callSid}`);
+      return { success: true };
+    }
+
+    // Remove synchronously before awaiting DB work so duplicate Twilio webhooks are idempotent.
+    this.twilioService.removeStreamContext(callSid);
+
+    const agentId = context.AgentId?.trim();
+    if (!agentId) {
       return { success: true };
     }
 
     try {
-      const db = await this.prisma.client();
-      const updated = await db.orm.Agent.where({
-        _id: context.AgentId,
-      }).update({
-        status: AgentStatus.READY,
-        endTime: new Date(),
-      });
-
-      this.logger.log(`Released agent ${context.AgentId}`);
+      const released = await this.schedulerService.releaseAgent(agentId);
+      if (released) {
+        this.logger.log(
+          `Released agent ${agentId} after call ${callSid} (${callStatus}); triggering queue check for next call`,
+        );
+        this.schedulerService.triggerDispatch();
+      }
     } catch (err) {
       this.logger.error('Failed to update agent', err);
     }
-
-    this.twilioService.removeStreamContext(body.CallSid);
 
     return { success: true };
   }

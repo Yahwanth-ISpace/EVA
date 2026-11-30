@@ -13,7 +13,7 @@
  * - `field-order-load.ts` — lazy-load ordered fields + questions (Mongo vs Prisma)
  * - `logging.ts` — log line truncation
  */
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -220,6 +220,7 @@ export class MediaStreamHandlerService {
     private readonly botTrackerService: BotTrackerService,
     private readonly twilioService: TwilioService,
     private readonly audioEmotionService: AudioEmotionService,
+    @Inject(forwardRef(() => AppointmentService))
     private readonly appointmentService: AppointmentService,
   ) {}
 
@@ -2707,12 +2708,8 @@ export class MediaStreamHandlerService {
         });
       } finally {
         await emotionPromise.catch(() => {});
-        try {
-          fs.unlinkSync(rawPath);
-        } catch {}
-        try {
-          fs.unlinkSync(wavPath);
-        } catch {}
+        await fs.promises.unlink(rawPath).catch(() => {});
+        await fs.promises.unlink(wavPath).catch(() => {});
         state.processing = false;
       }
     };
@@ -3321,6 +3318,14 @@ export class MediaStreamHandlerService {
   }
 }
 
+
+  cleanupCallState(callSid: string | null | undefined): void {
+    const sid = callSid?.trim();
+    if (!sid) return;
+    this.callSessions.delete(sid);
+    this.tpaIvrByCallSid.delete(sid);
+    this.ivrDetectionByCallSid.delete(sid);
+  }
 
   getActiveLiveCalls(): Array<{
     callSid: string;

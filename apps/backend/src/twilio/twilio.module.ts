@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TwilioController } from './twilio.controler';
 import { TwilioService } from './twilio.service';
 import { MediaStreamHandlerService } from './media-stream.handler';
@@ -11,7 +11,7 @@ import { VerificationRequirementModule } from '../verification-requirement/verif
 import { BotTrackerModule } from '../bot-tracker/bot-tracker.module';
 import { AudioEmotionModule } from '../audio-emotion/audio-emotion.module';
 import { PrismaModule } from '../prisma/prisma.module';
-import { AppointmentModule } from "../appointment/appointment.module";
+import { AppointmentModule } from '../appointment/appointment.module';
 
 @Module({
   imports: [
@@ -24,10 +24,10 @@ import { AppointmentModule } from "../appointment/appointment.module";
     VerificationRequirementModule,
     BotTrackerModule,
     AudioEmotionModule,
-    AppointmentModule,
+    forwardRef(() => AppointmentModule),
   ],
   controllers: [TwilioController],
   providers: [TwilioService, MediaStreamHandlerService],
-  exports: [MediaStreamHandlerService],
+  exports: [MediaStreamHandlerService, TwilioService],
 })
 export class TwilioModule {}

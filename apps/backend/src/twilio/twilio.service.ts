@@ -27,8 +27,30 @@ const callSidToStreamContext = new Map<string, CallStreamContext>();
 @Injectable()
 export class TwilioService {
   private readonly logger = new Logger(TwilioService.name);
+  private twilioClient: ReturnType<typeof twilio> | null = null;
+  private cachedCredsKey = '';
   /** Verification calls already redirected into a barge conference (idempotent bridge). */
   private readonly verificationCallsBridgedToConference = new Set<string>();
+
+  private getClient() {
+    const sid = (process.env.TWILIO_ACCOUNT_SID ?? accountSid ?? '').trim();
+    const token = (process.env.TWILIO_AUTH_TOKEN ?? authToken ?? '').trim();
+    const key = `${sid}:${token}`;
+    if (!this.twilioClient || this.cachedCredsKey !== key) {
+      this.twilioClient = twilio(sid, token);
+      this.cachedCredsKey = key;
+    }
+    return this.twilioClient;
+  }
+
+  private getFromNumber(): string | undefined {
+    return process.env.TWILIO_PHONE_NUMBER?.trim() || fromNumber;
+  }
+
+  private getBackendBaseUrl(): string | undefined {
+    return process.env.BACKEND_URL?.trim() || backendBaseUrl;
+  }
+
   /**
    * Resolve payeeId + optional appointmentId for an outbound call from its Twilio call SID.
    * Used when the media stream WebSocket URL omits query params.
@@ -39,10 +61,22 @@ export class TwilioService {
     return callSidToStreamContext.get(callSid) ?? null;
   }
 
+  hasActiveCallForAgent(agentId: string | null | undefined): boolean {
+    const target = agentId?.trim();
+    if (!target) return false;
+    for (const ctx of callSidToStreamContext.values()) {
+      if (ctx.AgentId === target) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   removeStreamContext(callSid: string | null) {
     if (!callSid?.trim()) return;
 
     callSidToStreamContext.delete(callSid);
+    this.verificationCallsBridgedToConference.delete(callSid.trim());
   }
 
   /** @deprecated Prefer getStreamContextForCall */
@@ -69,7 +103,7 @@ export class TwilioService {
    */
   async hangUp(callSid: string): Promise<void> {
     if (!callSid?.trim()) return;
-    await client.calls(callSid).update({ status: 'completed' });
+    await this.getClient().calls(callSid).update({ status: 'completed' });
   }
 
   /**
@@ -77,7 +111,7 @@ export class TwilioService {
    */
   async redirectCall(callSid: string, twimlUrl: string): Promise<void> {
     if (!callSid?.trim() || !twimlUrl?.trim()) return;
-    await client.calls(callSid).update({ url: twimlUrl, method: 'POST' });
+    await this.getClient().calls(callSid).update({ url: twimlUrl, method: 'POST' });
   }
 
   /**
@@ -86,12 +120,13 @@ export class TwilioService {
    */
   async putCallOnHold(callSid: string): Promise<void> {
     if (!callSid?.trim()) return;
-    if (!backendBaseUrl?.trim()) {
+    const activeBackendUrl = this.getBackendBaseUrl();
+    if (!activeBackendUrl) {
       throw new Error('BACKEND_URL environment variable is not set.');
     }
-    const base = backendBaseUrl.replace(/\/+$/, '');
+    const base = activeBackendUrl.replace(/\/+$/, '');
     const holdUrl = `${base}/twilio/hold-music`;
-    await client.calls(callSid).update({ url: holdUrl, method: 'POST' });
+    await this.getClient().calls(callSid).update({ url: holdUrl, method: 'POST' });
   }
 
   /** Stable conference name for a verification call SID (Twilio-safe characters only). */
@@ -115,23 +150,25 @@ export class TwilioService {
     if (!to) {
       throw new Error('supervisorPhone is required.');
     }
-    if (!fromNumber) {
+    const activeFromNumber = this.getFromNumber();
+    if (!activeFromNumber) {
       throw new Error('TWILIO_PHONE_NUMBER environment variable is not set.');
     }
-    if (!backendBaseUrl?.trim()) {
+    const activeBackendUrl = this.getBackendBaseUrl();
+    if (!activeBackendUrl) {
       throw new Error('BACKEND_URL environment variable is not set.');
     }
 
-    const base = backendBaseUrl.replace(/\/+$/, '');
+    const base = activeBackendUrl.replace(/\/+$/, '');
     const conferenceName = this.conferenceNameForCall(callSid);
     const joinUrl = (role: 'verification' | 'supervisor') =>
       `${base}/twilio/conference-join?room=${encodeURIComponent(conferenceName)}&role=${role}`;
 
     const statusCallback = `${base}/twilio/barge-supervisor-status?verificationCallSid=${encodeURIComponent(callSid.trim())}`;
 
-    const supervisorCall = await client.calls.create({
+    const supervisorCall = await this.getClient().calls.create({
       to,
-      from: fromNumber,
+      from: activeFromNumber,
       url: joinUrl('supervisor'),
       method: 'GET',
       statusCallback,
@@ -158,16 +195,17 @@ export class TwilioService {
     if (this.verificationCallsBridgedToConference.has(sid)) {
       return;
     }
-    if (!backendBaseUrl?.trim()) {
+    const activeBackendUrl = this.getBackendBaseUrl();
+    if (!activeBackendUrl) {
       throw new Error('BACKEND_URL environment variable is not set.');
     }
 
-    const base = backendBaseUrl.replace(/\/+$/, '');
+    const base = activeBackendUrl.replace(/\/+$/, '');
     const conferenceName = this.conferenceNameForCall(sid);
     const joinUrl = `${base}/twilio/conference-join?room=${encodeURIComponent(conferenceName)}&role=verification`;
 
     this.verificationCallsBridgedToConference.add(sid);
-    await client.calls(sid).update({
+    await this.getClient().calls(sid).update({
       url: joinUrl,
       method: 'GET',
     });
@@ -187,22 +225,28 @@ export class TwilioService {
     AppointmentID?: string | null,
     options?: { navigateTpaIvr?: boolean },
   ) {
-    if (!fromNumber) {
+    const activeFromNumber = this.getFromNumber();
+    if (!activeFromNumber) {
       throw new Error('TWILIO_PHONE_NUMBER environment variable is not set.');
     }
+    const activeBackendUrl = this.getBackendBaseUrl();
+    if (!activeBackendUrl) {
+      throw new Error('BACKEND_URL environment variable is not set.');
+    }
+    const base = activeBackendUrl.replace(/\/+$/, '');
 
     const apptId = AppointmentID?.trim();
     const apptQ = apptId ? `&appointmentId=${encodeURIComponent(apptId)}` : '';
     const modeQ = options?.navigateTpaIvr === true ? '&mode=tpa-ivr' : '';
     this.logger.log(
-      `Status Callback URL: ${backendBaseUrl}/appointments/status-callback`,
+      `Status Callback URL: ${base}/appointments/status-callback`,
     );
-    const call = await client.calls.create({
+    const call = await this.getClient().calls.create({
       to,
-      from: fromNumber,
-      url: `${backendBaseUrl}/twilio/inbound-stream?patientId=${encodeURIComponent(PatientID)}${apptQ}${modeQ}`,
+      from: activeFromNumber,
+      url: `${base}/twilio/inbound-stream?patientId=${encodeURIComponent(PatientID)}${apptQ}${modeQ}`,
       record: true,
-      statusCallback: `${backendBaseUrl}/appointments/status-callback`,
+      statusCallback: `${base}/appointments/status-callback`,
       statusCallbackMethod: 'POST',
       statusCallbackEvent: ['completed'],
     });

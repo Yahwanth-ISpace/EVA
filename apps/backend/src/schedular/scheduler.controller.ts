@@ -32,7 +32,7 @@ export class SchedulerController {
   })
   getVerificationFields(): string {
     this.assertHttpTriggerEnabled();
-    this.schedulerService.handleCron();
+    this.schedulerService.triggerDispatch();
     return 'call got triggered, Check logs for details.';
   }
 

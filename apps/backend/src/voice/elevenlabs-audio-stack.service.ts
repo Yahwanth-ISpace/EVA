@@ -1,8 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { spawn, spawnSync } from 'child_process';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
+import { spawn } from 'child_process';
 import { ElevenLabsService } from './elevenlabs.service';
 import { getFfmpegErrorMessage } from './ffmpeg-check';
 
@@ -37,46 +34,55 @@ export class ElevenLabsAudioStackService {
    * Synthesize text to 8 kHz mulaw mono (Twilio Media Stream format).
    * Returns a Buffer suitable for chunking and sending as base64 payloads.
    * Applies light pauses for more human-like pacing.
+   * Uses async ffmpeg piping so parallel calls never block the Node.js event loop.
    */
   async synthesize(text: string): Promise<Buffer> {
     const modulated = addSpeechPauses(text);
     const mp3Buffer = await this.elevenLabs.synthesizeToBuffer(modulated);
-    const tmpDir = os.tmpdir();
-    const mp3Path = path.join(
-      tmpDir,
-      `tts_${Date.now()}_${Math.random().toString(36).slice(2)}.mp3`,
-    );
-    try {
-      fs.writeFileSync(mp3Path, mp3Buffer);
-      const result = spawnSync(
+    return new Promise<Buffer>((resolve, reject) => {
+      const child = spawn(
         'ffmpeg',
-        [
-          '-i',
-          mp3Path,
-          '-f',
-          'mulaw',
-          '-ar',
-          '8000',
-          '-ac',
-          '1',
-          '-',
-        ],
-        { encoding: 'buffer', timeout: 30_000 },
+        ['-i', 'pipe:0', '-f', 'mulaw', '-ar', '8000', '-ac', '1', '-'],
+        { stdio: ['pipe', 'pipe', 'pipe'] },
       );
-      if (result.status !== 0 || result.error) {
-        const stderr = (result.stderr ?? Buffer.alloc(0)).toString('utf-8');
-        const errMsg = getFfmpegErrorMessage(result.error, stderr);
-        this.logger.warn('ffmpeg mulaw conversion failed', { stderr: stderr || result.error?.message });
-        throw new Error(errMsg);
-      }
-      return result.stdout ?? Buffer.alloc(0);
-    } finally {
-      try {
-        fs.unlinkSync(mp3Path);
-      } catch {
-        // ignore
-      }
-    }
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('ffmpeg mulaw conversion timed out'));
+      }, 30_000);
+
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        const errMsg = getFfmpegErrorMessage(err, '');
+        this.logger.warn('ffmpeg mulaw conversion failed', {
+          stderr: err.message,
+        });
+        reject(new Error(errMsg));
+      });
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (chunk?.length) stdoutChunks.push(Buffer.from(chunk));
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (chunk?.length) stderrChunks.push(Buffer.from(chunk));
+      });
+      child.stdin.on('error', () => {});
+
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code !== 0) {
+          const stderr = Buffer.concat(stderrChunks).toString('utf-8');
+          const errMsg = getFfmpegErrorMessage(undefined, stderr);
+          this.logger.warn('ffmpeg mulaw conversion failed', { stderr });
+          reject(new Error(errMsg));
+          return;
+        }
+        resolve(Buffer.concat(stdoutChunks));
+      });
+
+      child.stdin.end(mp3Buffer);
+    });
   }
 
   /**

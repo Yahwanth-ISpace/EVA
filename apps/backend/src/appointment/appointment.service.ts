@@ -1,37 +1,49 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
+  forwardRef,
 } from '@nestjs/common';
 import { Document, ObjectId } from 'mongodb';
-import { TwilioService } from 'src/twilio/twilio.service';
+import { TwilioService } from '../twilio/twilio.service';
 import { AppointmentDetailsDto } from './dto/appointment-details.dto';
-import { MongoService } from 'src/mongo/mongo.service';
+import { MongoService } from '../mongo/mongo.service';
 import { mapMongoAppointmentToClient } from './appointment.mapper';
-import { VerificationService } from 'src/verification/verification.service';
+import { VerificationService } from '../verification/verification.service';
 
 @Injectable()
 export class AppointmentService {
   private readonly logger = new Logger(AppointmentService.name);
 
   constructor(
+    @Inject(forwardRef(() => TwilioService))
     private readonly twilioService: TwilioService,
     private readonly mongoService: MongoService,
+    @Inject(forwardRef(() => VerificationService))
     private readonly verificationService: VerificationService,
   ) {}
+
+  private resolveToPhoneNumber(appointment: AppointmentDetailsDto): string {
+    const phone = (appointment.InsuranceCompany_Phone ?? '').trim();
+    const ext = (appointment.InsuranceCompany_Phone_Ext ?? '').trim();
+    if (!phone) return '';
+    if (phone.startsWith('+')) return phone;
+    return ext ? `${ext}${phone}` : phone;
+  }
 
   async create(appointment: AppointmentDetailsDto, agentId: string) {
     this.logger.debug(
       `Creating appointment ${appointment.appointmentId} for patient ${appointment.patient?.patientId}`,
     );
 
-    const phone = (appointment.InsuranceCompany_Phone ?? '').trim();
-    const ext = (appointment.InsuranceCompany_Phone_Ext ?? '').trim();
-    const toPhoneNumber = ext ? `${ext}${phone}` : phone;
+    const toPhoneNumber = this.resolveToPhoneNumber(appointment);
 
     if (toPhoneNumber) {
-      this.logger.log(`Initiating verification call to ${toPhoneNumber}`);
+      this.logger.log(
+        `Initiating verification call to ${toPhoneNumber} (agent=${agentId || 'manual'})`,
+      );
 
       await this.twilioService.makeCall(
         toPhoneNumber,

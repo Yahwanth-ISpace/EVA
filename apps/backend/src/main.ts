@@ -77,7 +77,9 @@ function securityHeaders(directives: Record<string, string[]>): Parameters<typeo
 const MEDIA_STREAM_MAX_CONNECTIONS = Number(
   process.env.MEDIA_STREAM_MAX_CONNECTIONS || 50,
 );
-const MEDIA_STREAM_MAX_PER_IP = Number(process.env.MEDIA_STREAM_MAX_PER_IP || 8);
+const MEDIA_STREAM_MAX_PER_IP = Number(
+  process.env.MEDIA_STREAM_MAX_PER_IP || MEDIA_STREAM_MAX_CONNECTIONS,
+);
 
 type UpgradeRequest = {
   url?: string;
@@ -279,8 +281,12 @@ async function bootstrap() {
   let openConnections = 0;
   const perIp = new Map<string, number>();
 
-  wss.on('connection', (ws: WebSocket, req: { url?: string; socket?: { remoteAddress?: string } }) => {
-    const ip = req.socket?.remoteAddress || 'unknown';
+  wss.on('connection', (ws: WebSocket, req: UpgradeRequest) => {
+    const forwardedFor =
+      process.env.TRUST_PROXY === 'true'
+        ? headerValue(req, 'x-forwarded-for').split(',')[0]?.trim()
+        : '';
+    const ip = forwardedFor || req.socket?.remoteAddress || 'unknown';
     const ipCount = perIp.get(ip) ?? 0;
     if (openConnections >= MEDIA_STREAM_MAX_CONNECTIONS || ipCount >= MEDIA_STREAM_MAX_PER_IP) {
       console.warn(

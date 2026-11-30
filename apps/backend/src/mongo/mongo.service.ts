@@ -250,17 +250,15 @@ export class MongoService implements OnModuleDestroy {
       payeeId: String(patientId),
     };
 
-    collection
-      .deleteMany(query)
-      .then((result) => {
-        this.logger.log(
-          `Deleted ${result.deletedCount} documents from Verification collection for AppointmentIDs: ${appointmentId} and PayeeIDs: ${patientId}`,
-        );
-      })
-      .catch((error) => {
-        this.logger.error(
-          `Error deleting documents from Verification collection for AppointmentIDs: ${appointmentId} and PayeeIDs: ${patientId}: ${error}`,
-        );
-      });
+    try {
+      const result = await collection.deleteMany(query);
+      this.logger.log(
+        `Deleted ${result.deletedCount} documents from Verification collection for AppointmentIDs: ${appointmentId} and PayeeIDs: ${patientId}`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Error deleting documents from Verification collection for AppointmentIDs: ${appointmentId} and PayeeIDs: ${patientId}: ${error}`,
+      );
+    }
   }
 }

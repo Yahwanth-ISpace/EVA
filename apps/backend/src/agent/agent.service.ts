@@ -1,16 +1,25 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { AgentStatus } from '../prisma/enums';
 import { isDuplicateKey, PrismaService } from '../prisma/prisma.service';
+import { SchedulerService } from '../schedular/scheduler.service';
 import { CreateAgentDto } from './dto/create-agent.dto';
 import { UpdateAgentDto } from './dto/update-agent.dto';
 
 @Injectable()
 export class AgentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    @Inject(forwardRef(() => SchedulerService))
+    private readonly schedulerService?: SchedulerService,
+  ) {}
 
   async findAll() {
     const db = await this.prisma.client();
@@ -38,7 +47,11 @@ export class AgentService {
         startTime: null,
         endTime: null,
       });
-      return this.prisma.withIds(agent);
+      const mapped = this.prisma.withIds(agent);
+      if (mapped.status === AgentStatus.READY) {
+        this.schedulerService?.triggerDispatch();
+      }
+      return mapped;
     } catch (err: unknown) {
       if (isDuplicateKey(err)) {
         throw new ConflictException(
@@ -65,7 +78,11 @@ export class AgentService {
 
     try {
       const agent = await db.orm.Agent.where({ _id: id }).update(data);
-      return this.prisma.withIds(agent);
+      const mapped = this.prisma.withIds(agent);
+      if (mapped.status === AgentStatus.READY) {
+        this.schedulerService?.triggerDispatch();
+      }
+      return mapped;
     } catch (err: unknown) {
       if (isDuplicateKey(err)) {
         throw new ConflictException(
