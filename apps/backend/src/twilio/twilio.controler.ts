@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -142,6 +143,8 @@ export class TwilioController {
   ) {}
 
   @Get('active-calls')
+  // Polled every 2s by each open dashboard; needs more headroom than the global default.
+  @Throttle({ default: { limit: 3000, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('jwt-auth')
   @ApiOperation({

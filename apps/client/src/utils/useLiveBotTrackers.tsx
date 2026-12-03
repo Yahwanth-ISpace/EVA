@@ -8,6 +8,8 @@ import {
 
 const DEFAULT_ACTIVE_MS = 2000;
 const DEFAULT_IDLE_MS = 8000;
+/** Max payee ids per batched bot-tracker request (server caps at 200). */
+const BATCH_CHUNK_SIZE = 100;
 
 function anyCallActive(map: Record<string, BotTrackerRecord[]>): boolean {
   return Object.values(map).some((rows) => isCallActiveFromTrackers(rows));
@@ -65,9 +67,10 @@ export function useLiveBotTrackers(
         schedule(delay, tick);
       } catch {
         if (cancelled) return;
-        setRecords([]);
+        // Keep the last known logs on a transient failure (e.g. HTTP 429);
+        // wiping them made live activity / transcript vanish mid-call.
         finishInitialLoad();
-        schedule(idleMs, tick);
+        schedule(activeMs, tick);
       }
     };
 
@@ -133,23 +136,36 @@ export function useLiveBotTrackersByPayeeIds(
 
     const tick = async () => {
       try {
-        const pairs = await Promise.all(
-          ids.map(async (payeeId) => {
-            const logs = await api.get<BotTrackerRecord[]>(
-              `/bot-trackers/payee/${payeeId}`,
-            );
-            return [payeeId, logs] as const;
-          }),
+        // One batched request per tick (instead of one per payee) so polling
+        // volume doesn't grow with the number of appointments / live calls.
+        const chunks: string[][] = [];
+        for (let i = 0; i < ids.length; i += BATCH_CHUNK_SIZE) {
+          chunks.push(ids.slice(i, i + BATCH_CHUNK_SIZE));
+        }
+        const batches = await Promise.all(
+          chunks.map((chunk) =>
+            api.get<Record<string, BotTrackerRecord[]>>(
+              `/bot-trackers/payees?ids=${chunk.map(encodeURIComponent).join(",")}`,
+            ),
+          ),
         );
         if (cancelled) return;
         const next: Record<string, BotTrackerRecord[]> = {};
-        for (const [payeeId, logs] of pairs) next[payeeId] = logs;
+        for (const payeeId of ids) {
+          next[payeeId] = [];
+        }
+        for (const batch of batches) {
+          for (const [payeeId, logs] of Object.entries(batch ?? {})) {
+            if (Array.isArray(logs)) next[payeeId] = logs;
+          }
+        }
         setByPayee(next);
         finishInitialLoad();
         const delay = anyCallActive(next) ? activeMs : idleMs;
         schedule(delay, tick);
       } catch {
         if (cancelled) return;
+        // Keep last known data on transient failures.
         finishInitialLoad();
         schedule(idleMs, tick);
       }
@@ -195,7 +211,7 @@ export function useActiveLiveCalls(
         const data = await api.get<ActiveLiveCall[]>("/twilio/active-calls");
         if (!cancelled) setCalls(Array.isArray(data) ? data : []);
       } catch {
-        if (!cancelled) setCalls([]);
+        // Keep the last known active calls on transient failures.
       }
       if (!cancelled) finishInitialLoad();
       if (!cancelled) timer = setTimeout(tick, pollMs);

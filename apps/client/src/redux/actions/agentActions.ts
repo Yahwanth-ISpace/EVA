@@ -6,8 +6,14 @@ import type {
   UpdateAgentPayload,
 } from "../types/agentTypes";
 
-export const getAgents = () => async (dispatch: any) => {
-  dispatch({ type: apptypes.agents.FETCH_AGENTS_REQUEST });
+/**
+ * Fetches agents. With `silent: true` (used by background polling) no loading
+ * state is toggled and failures keep the last known data instead of erroring.
+ */
+export const getAgents =
+  (options?: { silent?: boolean }) => async (dispatch: any) => {
+  const silent = options?.silent === true;
+  if (!silent) dispatch({ type: apptypes.agents.FETCH_AGENTS_REQUEST });
   try {
     const data = await api.get<AgentRecord[]>("/agents");
     dispatch({
@@ -15,6 +21,7 @@ export const getAgents = () => async (dispatch: any) => {
       payload: data,
     });
   } catch (error: any) {
+    if (silent) return;
     dispatch({
       type: apptypes.agents.FETCH_AGENTS_FAILURE,
       payload: error.message,

@@ -8,7 +8,9 @@ import {
   Delete,
   HttpCode,
   HttpStatus,
+  Query,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiTags,
   ApiOperation,
@@ -20,6 +22,13 @@ import { BotTrackerService } from './bot-tracker.service';
 import { BotTrackerDto } from './dto/bot-tracker.dto';
 import { CreateBotTrackerDto } from './dto/create-bot-tracker.dto';
 import { Roles } from '../auth/decorators/roles.decorator';
+
+/**
+ * Live call activity is polled every 2s per open view (multiple views and calls at once),
+ * so these read endpoints need a far higher budget than the global 300/min default.
+ */
+const LIVE_POLL_THROTTLE = { limit: 3000, ttl: 60_000 };
+const MAX_BATCH_PAYEES = 200;
 
 @ApiTags('bot-trackers')
 @ApiBearerAuth('jwt-auth')
@@ -56,9 +65,29 @@ export class BotTrackerController {
   }
 
   /**
+   * Batched live logs for many payees (dashboard polling). Declared before `:id`.
+   */
+  @Get('payees')
+  @Throttle({ default: LIVE_POLL_THROTTLE })
+  @ApiOperation({
+    summary: 'Get bot tracker records for multiple payees',
+    description:
+      'Comma-separated `ids` query. Returns a map of payeeId -> tracker records (most recent first).',
+  })
+  async findByPayeeIds(@Query('ids') ids?: string) {
+    const list = (ids ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0 && id.length <= 120)
+      .slice(0, MAX_BATCH_PAYEES);
+    return this.botTrackerService.findByPayeeIds(list);
+  }
+
+  /**
    * Get all tracker records for a specific payee
    */
   @Get('payee/:payeeId')
+  @Throttle({ default: LIVE_POLL_THROTTLE })
   @ApiOperation({
     summary: 'Get bot tracker records by payee ID',
     description:

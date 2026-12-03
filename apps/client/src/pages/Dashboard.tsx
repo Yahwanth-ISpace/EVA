@@ -11,6 +11,9 @@ import Container from "../components/Container";
 import Navbar from "../components/Navbar";
 import PatientTabs from "../components/PatientTabs";
 import type { AppDispatch, RootState } from "../redux/store";
+import { usePolling } from "../utils/usePolling";
+
+const APPOINTMENTS_POLL_MS = 3000;
 
 type AdminTab = "appointments" | "verifications" | "agents" | "accounts";
 
@@ -33,6 +36,18 @@ export default function Dashboard() {
     dispatch(getVerifications());
     dispatch(getAppointments());
   }, [dispatch]);
+
+  // Keep appointments + verification statuses live (new calls, status changes)
+  // without requiring a refresh or switching tabs. Agents tab polls itself.
+  usePolling(
+    () =>
+      Promise.all([
+        dispatch(getAppointments({ silent: true })),
+        dispatch(getVerifications({ silent: true })),
+      ]),
+    APPOINTMENTS_POLL_MS,
+    activeTab === "appointments" || activeTab === "verifications",
+  );
 
   const isAdmin = user?.role === "ADMIN";
 

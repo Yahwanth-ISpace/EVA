@@ -27,14 +27,29 @@ const withLoading = async <T>(
 };
 
 // Get all appointments
-export const getAppointments = () => async (dispatch: Dispatch) =>
-  withLoading<AppointmentRecord[]>(
+export const getAppointments =
+  (options?: { silent?: boolean }) => async (dispatch: Dispatch) => {
+    if (options?.silent) {
+      // Background refresh: no loading flag (avoids skeleton flicker); keep stale data on failure.
+      try {
+        const data = await api.get<AppointmentRecord[]>("/appointments");
+        dispatch({
+          type: appTypes.appointments.FETCH_APPOINTMENTS_SUCCESS,
+          payload: data,
+        });
+      } catch {
+        // ignore transient polling errors
+      }
+      return;
+    }
+    return withLoading<AppointmentRecord[]>(
     dispatch,
-    () => api.get<AppointmentRecord[]>("/appointments"),
-    appTypes.appointments.FETCH_APPOINTMENTS_SUCCESS,
-    "Appointments fetched",
-    appTypes.appointments.FETCH_APPOINTMENTS_FAILURE
-  );
+      () => api.get<AppointmentRecord[]>("/appointments"),
+      appTypes.appointments.FETCH_APPOINTMENTS_SUCCESS,
+      "Appointments fetched",
+      appTypes.appointments.FETCH_APPOINTMENTS_FAILURE
+    );
+  };
 
 export const deleteAppointment = (id: string) => async (dispatch: Dispatch) =>
   withLoading<null>(

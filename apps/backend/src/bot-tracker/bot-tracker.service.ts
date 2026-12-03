@@ -50,6 +50,24 @@ export class BotTrackerService {
     return this.findByPatientID(payeeId);
   }
 
+  /**
+   * Batched lookup for dashboards: one request instead of one per payee
+   * (keeps live polling well under the HTTP rate limit as calls scale).
+   */
+  async findByPayeeIds(
+    payeeIds: string[],
+  ): Promise<Record<string, BotTrackerDto[]>> {
+    const unique = Array.from(
+      new Set(payeeIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    const entries = await Promise.all(
+      unique.map(
+        async (id) => [id, await this.findByPatientID(id)] as const,
+      ),
+    );
+    return Object.fromEntries(entries);
+  }
+
   async findById(id: string): Promise<BotTrackerDto | null> {
     const db = await this.prisma.client();
     const tracker = await db.orm.BotTracker.where({ _id: id }).first();

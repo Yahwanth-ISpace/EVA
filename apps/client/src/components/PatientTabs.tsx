@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 
@@ -21,8 +21,11 @@ import {
   resolveAppointmentSavedAt,
 } from "../utils/appointmentRecord";
 import {
+  DATE_BUCKET_LABEL,
   formatSavedAtDateOnly,
+  getDateBucket,
   savedAtToMillis,
+  type DateBucket,
 } from "../utils/formatDbDate";
 import {
   resolveAppointmentWorkflowStatus,
@@ -316,6 +319,37 @@ export default function PatientTabs() {
     sortBy,
   ]);
 
+  // When sorting by date, split the list into Today / Last week / Earlier sections
+  // (order within each section follows the chosen sort direction).
+  const groupedAppointments = useMemo(() => {
+    const isDateSort = sortBy === "date_desc" || sortBy === "date_asc";
+    if (!isDateSort) {
+      return [
+        { key: "all", label: null as string | null, items: filteredAppointments },
+      ];
+    }
+    const now = new Date();
+    const buckets: Record<DateBucket, AppointmentRecord[]> = {
+      today: [],
+      lastWeek: [],
+      earlier: [],
+    };
+    for (const appt of filteredAppointments) {
+      buckets[getDateBucket(resolveAppointmentSavedAt(appt), now)].push(appt);
+    }
+    const order: DateBucket[] =
+      sortBy === "date_desc"
+        ? ["today", "lastWeek", "earlier"]
+        : ["earlier", "lastWeek", "today"];
+    return order
+      .filter((key) => buckets[key].length > 0)
+      .map((key) => ({
+        key,
+        label: DATE_BUCKET_LABEL[key] as string | null,
+        items: buckets[key],
+      }));
+  }, [filteredAppointments, sortBy]);
+
   return (
     <div className="flex flex-col relative flex-1 min-h-0 overflow-hidden">
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 mb-1">
@@ -434,7 +468,23 @@ export default function PatientTabs() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredAppointments.map((appt: AppointmentRecord) => {
+                  {groupedAppointments.map((group) => (
+                  <Fragment key={group.key}>
+                  {group.label ? (
+                    <tr className="bg-slate-50">
+                      <th
+                        scope="colgroup"
+                        colSpan={6}
+                        className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-500"
+                      >
+                        {group.label}
+                        <span className="ml-2 font-normal normal-case tracking-normal text-slate-400">
+                          ({group.items.length})
+                        </span>
+                      </th>
+                    </tr>
+                  ) : null}
+                  {group.items.map((appt: AppointmentRecord) => {
                     const payeeKey =
                       resolveAppointmentPayeeId(appt) ?? appt.payeeId;
                     const samePayeeCount = appointments.filter(
@@ -543,6 +593,8 @@ export default function PatientTabs() {
                       </tr>
                     );
                   })}
+                  </Fragment>
+                  ))}
                 </tbody>
               </table>
           </div>

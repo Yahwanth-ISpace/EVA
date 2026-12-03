@@ -11,6 +11,7 @@ import {
   updateAgent,
 } from "../redux/actions/agentActions";
 import type { AppDispatch, RootState } from "../redux/store";
+import { usePolling } from "../utils/usePolling";
 import type { AgentRecord, AgentStatus } from "../redux/types/agentTypes";
 import {
   ADMIN_TABLE_CARD,
@@ -18,6 +19,8 @@ import {
   ADMIN_TABLE_HEAD_ROW,
   ADMIN_TABLE_SCROLL,
 } from "../utils/adminTableLayout";
+
+const AGENTS_POLL_MS = 3000;
 
 const AGENT_STATUSES: AgentStatus[] = ["READY", "IN_PROGRESS", "SUSPENDED"];
 
@@ -93,6 +96,9 @@ export default function AdminAgentsTable() {
   useEffect(() => {
     dispatch(getAgents());
   }, [dispatch]);
+
+  // Live agent status (Ready / In progress / Suspended) without a refresh.
+  usePolling(() => dispatch(getAgents({ silent: true })), AGENTS_POLL_MS);
 
   useEffect(() => {
     if (!createModalOpen) return;

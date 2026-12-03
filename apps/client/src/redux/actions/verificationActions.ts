@@ -5,8 +5,12 @@ import apptypes from "../types";
 import type { VerificationRecord } from "../types/verificationTypes";
 
 // action creators
-export const getVerifications = () => async (dispatch: any) => {
-  dispatch({ type: apptypes.verifications.FETCH_VERIFICATIONS_REQUEST });
+export const getVerifications =
+  (options?: { silent?: boolean }) => async (dispatch: any) => {
+  const silent = options?.silent === true;
+  if (!silent) {
+    dispatch({ type: apptypes.verifications.FETCH_VERIFICATIONS_REQUEST });
+  }
   try {
     const data = await api.get<VerificationRecord[]>("/verifications");
     dispatch({
@@ -14,6 +18,7 @@ export const getVerifications = () => async (dispatch: any) => {
       payload: data,
     });
   } catch (error: any) {
+    if (silent) return;
     dispatch({
       type: apptypes.verifications.FETCH_VERIFICATIONS_FAILURE,
       payload: error.message,

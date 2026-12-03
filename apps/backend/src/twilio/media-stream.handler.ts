@@ -297,16 +297,34 @@ export class MediaStreamHandlerService {
       this.callSessions.set(sid, streamSession);
     };
 
-    const pushLiveTracker = async (line: string) => {
-      if (!state.patientId || !line?.trim()) return;
-      try {
-        await this.botTrackerService.create({
-          PatientID: state.patientId,
-          callLog: line.trim(),
-        });
-      } catch (e: any) {
-        this.logger.warn('[MediaStream] Bot tracker write failed', e?.message);
-      }
+    // Live tracker writes are chained so lines are stored (and get `createdAt`) in the
+    // order they were issued — e.g. the TPA's line always precedes EVA's reply.
+    let trackerWriteChain: Promise<void> = Promise.resolve();
+    const pushLiveTracker = (line: string): Promise<void> => {
+      if (!state.patientId || !line?.trim()) return Promise.resolve();
+      const patientId = state.patientId;
+      const callLog = line.trim();
+      trackerWriteChain = trackerWriteChain.then(async () => {
+        try {
+          await this.botTrackerService.create({
+            PatientID: patientId,
+            callLog,
+          });
+        } catch (e: any) {
+          this.logger.warn(
+            '[MediaStream] Bot tracker write failed',
+            e?.message,
+          );
+        }
+      });
+      return trackerWriteChain;
+    };
+
+    /** Record a conversation line for the saved transcript AND the live call activity feed. */
+    const logConversationLine = (line: string) => {
+      if (!line?.trim()) return;
+      state.conversationTranscript.push(line);
+      void pushLiveTracker(line);
     };
 
     const sleepMs = (ms: number) =>
@@ -891,9 +909,8 @@ export class MediaStreamHandlerService {
               clearInterval(state.resumeCheckInterval);
               state.resumeCheckInterval = null;
             }
-            if (userSaid?.trim())
-              state.conversationTranscript.push('User: ' + userSaid.trim());
-            state.conversationTranscript.push('EVA: ' + EVA_RESUME_ACK);
+            if (userSaid?.trim()) logConversationLine('User: ' + userSaid.trim());
+            logConversationLine('EVA: ' + EVA_RESUME_ACK);
             state.buffer = []; // clear so next processing uses only fresh audio after ack (avoids "couldn't catch" from hold-music/stale audio)
             let ttsMsResume = 0;
             try {
@@ -1017,9 +1034,8 @@ export class MediaStreamHandlerService {
                   );
             }
           }, HOLD_MAX_MS);
-          if (userSaid?.trim())
-            state.conversationTranscript.push('User: ' + userSaid.trim());
-          state.conversationTranscript.push('EVA: ' + EVA_HOLD_ACK);
+          if (userSaid?.trim()) logConversationLine('User: ' + userSaid.trim());
+          logConversationLine('EVA: ' + EVA_HOLD_ACK);
           const ttsMsHold = await speak(EVA_HOLD_ACK, 'hold_ack');
           this.logCallTurn(state.callSid, {
             prepMs,
@@ -1060,10 +1076,9 @@ export class MediaStreamHandlerService {
             state.processing = false;
             return;
           }
-          if (userSaid?.trim())
-            state.conversationTranscript.push('User: ' + userSaid.trim());
+          if (userSaid?.trim()) logConversationLine('User: ' + userSaid.trim());
           const postGoodbyeClosing = 'You are most welcome. Have a great day.';
-          state.conversationTranscript.push('EVA: ' + postGoodbyeClosing);
+          logConversationLine('EVA: ' + postGoodbyeClosing);
           const ttsMsPg = await speak(
             postGoodbyeClosing,
             'post_goodbye_closing_line',
@@ -1170,10 +1185,8 @@ export class MediaStreamHandlerService {
             isMidCallPresenceCheck(userSaid, { openingDone: true })
           ) {
             if (userSaid?.trim())
-              state.conversationTranscript.push('User: ' + userSaid.trim());
-            state.conversationTranscript.push(
-              'EVA: ' + EVA_MID_CALL_CONTINUE_LINE,
-            );
+              logConversationLine('User: ' + userSaid.trim());
+            logConversationLine('EVA: ' + EVA_MID_CALL_CONTINUE_LINE);
             const ttsMid = await speak(
               EVA_MID_CALL_CONTINUE_LINE,
               'mid_call_continue',
@@ -1208,8 +1221,8 @@ export class MediaStreamHandlerService {
             });
             const toSpeakDeferred = deferred.text;
             if (userSaid?.trim())
-              state.conversationTranscript.push('User: ' + userSaid.trim());
-            state.conversationTranscript.push('EVA: ' + toSpeakDeferred);
+              logConversationLine('User: ' + userSaid.trim());
+            logConversationLine('EVA: ' + toSpeakDeferred);
             const ttsMsDeferred = await speak(
               toSpeakDeferred,
               'eva_intro_after_social_greet',
@@ -1255,23 +1268,21 @@ export class MediaStreamHandlerService {
                 toSpeakFirst = `${toSpeakFirst} ${idAnsFirst.trim()}`.trim();
               }
               if (userSaid?.trim())
-                state.conversationTranscript.push('User: ' + userSaid.trim());
+                logConversationLine('User: ' + userSaid.trim());
               let ttsMsIntro = 0;
               if (tod && !alsoPurpose) {
                 const greetIntro = opening.text;
-                state.conversationTranscript.push('EVA: ' + greetIntro);
+                logConversationLine('EVA: ' + greetIntro);
                 ttsMsIntro += await speak(greetIntro, 'eva_tod_greeting');
                 await sleepMs(1_000);
-                state.conversationTranscript.push(
-                  'EVA: ' + EVA_TIME_OF_DAY_PURPOSE_FOLLOWUP,
-                );
+                logConversationLine('EVA: ' + EVA_TIME_OF_DAY_PURPOSE_FOLLOWUP);
                 ttsMsIntro += await speak(
                   EVA_TIME_OF_DAY_PURPOSE_FOLLOWUP,
                   'eva_tod_purpose_followup',
                 );
                 state.purposeSaid = true;
               } else {
-                state.conversationTranscript.push('EVA: ' + toSpeakFirst);
+                logConversationLine('EVA: ' + toSpeakFirst);
                 ttsMsIntro = await speak(toSpeakFirst, 'eva_intro_after_tpa');
               }
               if (opening.socialGreetOnly) {
@@ -1326,10 +1337,7 @@ export class MediaStreamHandlerService {
             quietMs >= POST_DOB_LONG_SILENCE_NUDGE_MS
           ) {
             state.postDobSilenceNudgePlayed = true;
-            state.conversationTranscript.push(
-              'EVA: ' + EVA_POST_DOB_SILENCE_NUDGE,
-            );
-            void pushLiveTracker(`EVA: ${EVA_POST_DOB_SILENCE_NUDGE}`);
+            logConversationLine('EVA: ' + EVA_POST_DOB_SILENCE_NUDGE);
             const ttsNudge = await speak(
               EVA_POST_DOB_SILENCE_NUDGE,
               'post_dob_long_silence_nudge',
@@ -1357,8 +1365,8 @@ export class MediaStreamHandlerService {
             userSaid?.trim() &&
             userSaid !== 'User did not respond or was inaudible.'
           )
-            state.conversationTranscript.push('User: ' + userSaid);
-          state.conversationTranscript.push('EVA: ' + reaskSame);
+            logConversationLine('User: ' + userSaid);
+          logConversationLine('EVA: ' + reaskSame);
           state.consecutiveNoiseOrEmptyTurns += 1;
           const ttsMsInaud = await speak(reaskSame, 'repeat_inaudible');
           this.logCallTurn(state.callSid, {
@@ -1966,9 +1974,9 @@ export class MediaStreamHandlerService {
               userSaid?.trim() &&
               userSaid !== 'User did not respond or was inaudible.'
             )
-              state.conversationTranscript.push('User: ' + userSaid);
+              logConversationLine('User: ' + userSaid);
             if (validation.correctionMessage?.trim())
-              state.conversationTranscript.push(
+              logConversationLine(
                 'EVA: ' + validation.correctionMessage.trim(),
               );
             const ttsMsVal = await speak(vmsg, 'validation_retry');
