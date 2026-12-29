@@ -23,5 +23,9 @@ export default function ProtectedRoute({
     return <Navigate to={user ? "/unauthorized" : "/login"} replace />;
   }
 
+  if (user.passwordChangeRequired) {
+    return <Navigate to="/change-password" replace />;
+  }
+
   return <>{children}</>;
 }

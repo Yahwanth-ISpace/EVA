@@ -1,4 +1,14 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { plainToInstance, type ClassConstructor } from 'class-transformer';
@@ -6,6 +16,8 @@ import { validate } from 'class-validator';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import {
+  ChangePasswordDto,
+  EncryptedChangePasswordDto,
   EncryptedLoginDto,
   EncryptedRegisterDto,
   LoginDto,
@@ -13,6 +25,7 @@ import {
   type EncryptedCredentialsDto,
 } from './dto/auth.dto';
 import { Public } from './decorators/public.decorator';
+import { AllowPasswordChange } from './decorators/allow-password-change.decorator';
 import { setCsrfCookie } from './cookies';
 import { CredentialEncryptionService } from './credential-encryption.service';
 import { CaptchaService } from './captcha.service';
@@ -96,6 +109,28 @@ export class AuthController {
     return this.authService.logout(req, res);
   }
 
+  @AllowPasswordChange()
+  @Post('change-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Change the signed-in user password',
+    description:
+      'Requires the current password. The new password must meet the password policy, must not contain the user name or email, and must not match a recent password. Other sessions are revoked.',
+  })
+  @ApiResponse({ status: 200, description: 'Password changed and session cookies rotated.' })
+  @ApiResponse({ status: 400, description: 'Validation error or password policy failure.' })
+  @ApiResponse({ status: 401, description: 'Current password is incorrect.' })
+  async changePassword(
+    @Body() body: EncryptedChangePasswordDto,
+    @Req() req: Request & { user?: { userId?: string } },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const userId = req.user?.userId;
+    if (!userId) throw new UnauthorizedException('Session expired');
+    const dto = await this.decryptInto(ChangePasswordDto, body.credentials);
+    return this.authService.changePassword(userId, dto, res, req);
+  }
+
   @Public()
   @Get('csrf')
   @ApiOperation({ summary: 'Return a CSRF token when a refresh cookie is present' })
@@ -103,6 +138,7 @@ export class AuthController {
     return this.authService.issueCsrf(req, res);
   }
 
+  @AllowPasswordChange()
   @Get('session')
   @ApiOperation({ summary: 'Current user from the access cookie' })
   async session(

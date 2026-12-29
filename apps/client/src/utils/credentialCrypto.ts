@@ -111,6 +111,8 @@ export interface VerifiedProfile {
   firstName: string | null;
   lastName: string | null;
   payeeId?: string;
+  passwordChangeRequired?: boolean;
+  passwordChangeReason?: "first-login" | "expired" | null;
 }
 
 /** Accepts a profile only when the server's key signed it and the role was not edited. */
@@ -149,6 +151,12 @@ export async function verifyProfile(token: string): Promise<VerifiedProfile> {
     role: profile.role,
     firstName: typeof profile.firstName === "string" ? profile.firstName : null,
     lastName: typeof profile.lastName === "string" ? profile.lastName : null,
+    passwordChangeRequired: profile.passwordChangeRequired === true,
+    passwordChangeReason:
+      profile.passwordChangeReason === "expired" ||
+      profile.passwordChangeReason === "first-login"
+        ? profile.passwordChangeReason
+        : null,
     ...(typeof profile.payeeId === "string" ? { payeeId: profile.payeeId } : {}),
   };
 }

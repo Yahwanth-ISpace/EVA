@@ -9,6 +9,7 @@ import { JwtStrategy } from './jwt.strategy';
 import { AccountApprovalService } from './account-approval.service';
 import { CredentialEncryptionService } from './credential-encryption.service';
 import { CaptchaService } from './captcha.service';
+import { PasswordSecurityService } from './password-security.service';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, jwtSecret } from '../config/jwt-config';
 
 @Module({
@@ -33,8 +34,15 @@ import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, jwtSecret } from '../config/jw
       }),
     }),
   ],
-  providers: [AuthService, JwtStrategy, AccountApprovalService, CredentialEncryptionService, CaptchaService],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    AccountApprovalService,
+    CredentialEncryptionService,
+    CaptchaService,
+    PasswordSecurityService,
+  ],
   controllers: [AuthController],
-  exports: [AuthService, AccountApprovalService],
+  exports: [AuthService, AccountApprovalService, PasswordSecurityService],
 })
 export class AuthModule {}

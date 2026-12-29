@@ -14,6 +14,7 @@ import { firstValueFrom } from 'rxjs';
 import { EligibilityPayloadUtil } from './eligibility-payload.util';
 import { firstSsnValue, ssnLastFour } from '../common/security/ssn';
 import { sabrinaApiBase } from '../common/security/sabrina-config';
+import { getSabrinaSubscriptionKey } from '../common/security/sabrina-subscription-key';
 
 /** One benefit question from the appointment / requirement payload (ask this verbatim). */
 export type PatientVerificationStep = {
@@ -1145,7 +1146,7 @@ export class VerificationService {
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'Ocp-Apim-Subscription-Key': process.env.SABRINA_SUBSCRIPTION_KEY,
+      'Ocp-Apim-Subscription-Key': await getSabrinaSubscriptionKey(),
     };
 
     this.logger.log(`SaveEligibility queued for payee ${payeeId}`);
@@ -1285,7 +1286,7 @@ export class VerificationService {
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'Ocp-Apim-Subscription-Key': process.env.SABRINA_SUBSCRIPTION_KEY,
+      'Ocp-Apim-Subscription-Key': await getSabrinaSubscriptionKey(),
     };
 
     this.logger.log(`Eligibility payload queued for payee ${payeeId}`);

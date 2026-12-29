@@ -6,7 +6,8 @@ import { withNgrokBypass } from "./ngrokHeaders";
 import { isPublicAuthRequest, redirectToSessionExpired } from "./session";
 
 interface ErrorResponse {
-  message: string;
+  message?: string | string[] | { message?: string; code?: string };
+  code?: string;
 }
 
 type RequestOptions = {
@@ -22,21 +23,35 @@ const getAuthHeaders = (baseUrl?: string) =>
     ...csrfHeaders(),
   });
 
-const parseErrorMessage = (text: string): string => {
+const parseErrorBody = (
+  text: string,
+): { message: string; code?: string } => {
   try {
-    const parsed = JSON.parse(text) as ErrorResponse & {
-      message?: string | string[];
-    };
+    const parsed = JSON.parse(text) as ErrorResponse;
+    const nested =
+      parsed.message &&
+      typeof parsed.message === "object" &&
+      !Array.isArray(parsed.message)
+        ? parsed.message
+        : null;
+    const code =
+      (typeof parsed.code === "string" && parsed.code) ||
+      (typeof nested?.code === "string" && nested.code) ||
+      undefined;
     if (Array.isArray(parsed.message)) {
-      return parsed.message.join(", ");
+      return { message: parsed.message.join(", "), code };
     }
     if (typeof parsed.message === "string" && parsed.message) {
-      return parsed.message;
+      return { message: parsed.message, code };
     }
+    if (typeof nested?.message === "string" && nested.message) {
+      return { message: nested.message, code };
+    }
+    return { message: "Request failed", code };
   } catch {
-    if (text.length <= 300) return text;
+    if (text.length <= 300) return { message: text };
   }
-  return "Request failed";
+  return { message: "Request failed" };
 };
 
 const handleResponse = async <T>(
@@ -64,7 +79,8 @@ const handleResponse = async <T>(
   const text = await res.text();
 
   if (!res.ok) {
-    const message = text ? parseErrorMessage(text) : "Request failed";
+    const parsed = text ? parseErrorBody(text) : { message: "Request failed" };
+    const message = parsed.message;
 
     if (
       res.status === 401 &&
@@ -73,6 +89,13 @@ const handleResponse = async <T>(
     ) {
       store.dispatch({ type: LOGOUT });
       redirectToSessionExpired();
+    } else if (
+      res.status === 403 &&
+      parsed.code === "PASSWORD_CHANGE_REQUIRED"
+    ) {
+      if (window.location.pathname !== "/change-password") {
+        window.location.href = "/change-password";
+      }
     } else if (res.status === 403 && !isPublicAuthRequest(url)) {
       window.location.href = "/unauthorized";
     }

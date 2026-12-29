@@ -367,7 +367,7 @@ Then rebuild and restart the frontend (section 7, row 8).
 
 ### The backend will not start and shows "Missing required production configuration: ..."
 
-Some required setting is missing in `apps/backend/.env`. The message lists exactly which ones. Add them (ask a developer for values) and start the backend again. Required settings in production include: `JWT_SECRET`, `SSN_ENCRYPTION_KEY`, `LOGIN_RSA_PRIVATE_KEY`, the Twilio keys, `BACKEND_URL`, `SABRINA_API_URL`, `SABRINA_VERIFICATION_CODE`, `VERIFICATIONS_API_TOKEN`, `AI_SERVICE_TOKEN`, `DATABASE_URL`, and `CORS_ORIGINS`.
+Some required setting is missing in `apps/backend/.env`. The message lists exactly which ones. Add them (ask a developer for values) and start the backend again. Required settings in production include: `JWT_SECRET`, `SSN_ENCRYPTION_KEY`, `LOGIN_RSA_PRIVATE_KEY`, the Twilio keys, `BACKEND_URL`, `SABRINA_API_URL`, `SABRINA_VERIFICATION_CODE`, `VERIFICATIONS_API_TOKEN`, `AI_SERVICE_TOKEN`, `DATABASE_URL`, and `CORS_ORIGINS`. You also need `AZURE_KEY_VAULT_URL` and `AZURE_KEY_VAULT_APIM_SECRET_NAME` (preferred), or `SABRINA_SUBSCRIPTION_KEY`; see section 10.2.
 
 ### The backend will not start and shows "must use https in production"
 
@@ -553,7 +553,19 @@ Settings that matter for the links (UAT values):
 | `AI_SERVICE_TOKEN` | a long random secret | Required in production. Must be **identical** to the one in the AI server's `.env`. |
 | `TRUST_PROXY` | `true` if the server sits behind a gateway | Lets the backend see real visitor addresses. Ask whoever configured the gateway. |
 
-Other settings (values are secret, ask a developer): `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `SSN_ENCRYPTION_KEY`, `LOGIN_RSA_PRIVATE_KEY`, `VERIFICATIONS_API_TOKEN`, `SABRINA_API_URL` (must be `https://`), `SABRINA_LOGIN_API_URL`, `SABRINA_USERNAME`, `SABRINA_PASSWORD`, `SABRINA_VERIFICATION_CODE`, `SABRINA_SUBSCRIPTION_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `TWILIO_IVR_PHONE_NUMBER`, `IVR_AGENT_PHONE_NUMBER`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`.
+Other settings (values are secret, ask a developer): `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `SSN_ENCRYPTION_KEY`, `LOGIN_RSA_PRIVATE_KEY`, `VERIFICATIONS_API_TOKEN`, `SABRINA_API_URL` (must be `https://`), `SABRINA_LOGIN_API_URL`, `SABRINA_USERNAME`, `SABRINA_PASSWORD`, `SABRINA_VERIFICATION_CODE`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `TWILIO_IVR_PHONE_NUMBER`, `IVR_AGENT_PHONE_NUMBER`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`.
+
+**Sabrina subscription key (Azure Key Vault).** The backend reads this key from Azure Key Vault the first time it calls Sabrina, then keeps it in memory. `apps/backend/.env.example` has a template.
+
+| Setting | Required? | Notes |
+| --- | --- | --- |
+| `AZURE_KEY_VAULT_URL` | Yes in production, unless the fallback is set | Address of the vault. |
+| `AZURE_KEY_VAULT_APIM_SECRET_NAME` | Yes in production, unless the fallback is set | Name of the secret in the vault, not its value. |
+| `SABRINA_SUBSCRIPTION_KEY` | Optional | Fallback, used only when Key Vault cannot be read. |
+
+Authentication to Key Vault uses the server's **Managed Identity (MSI)** via `DefaultAzureCredential`, so no `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, or `AZURE_CLIENT_SECRET` is required. (If the server uses a *user-assigned* Managed Identity instead of a system-assigned one, set `AZURE_CLIENT_ID` to that identity's client ID.)
+
+The log says whether the key came from Key Vault or from the env fallback. It never shows the key. **If the key is changed in Key Vault, restart the backend** so it loads the new one.
 
 > The backend reads this file from the folder you start it in. Always `cd ~/EVA/apps/backend` before `npm run start:prod`.
 

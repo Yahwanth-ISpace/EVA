@@ -96,6 +96,23 @@ export const register =
     }
   };
 
+export const changePassword =
+  (currentPassword: string, newPassword: string) =>
+  async (dispatch: Dispatch) => {
+    dispatch({ type: AUTH_LOADING });
+    try {
+      const res = await postEncrypted<LoginResult>("/auth/change-password", {
+        currentPassword,
+        newPassword,
+      });
+      const user = await acceptSession(dispatch, res);
+      return { user };
+    } catch (err: any) {
+      dispatch({ type: AUTH_SUCCESS, payload: "" });
+      throw err;
+    }
+  };
+
 export const logout = () => async (dispatch: Dispatch) => {
   try {
     await api.post("/auth/logout", {}, undefined, { redirectOn401: false });

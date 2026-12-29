@@ -2,11 +2,14 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../utils/hooks";
 import { register } from "../redux/actions/authActions";
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  passwordPolicyError,
+} from "../utils/passwordPolicy";
 
 import Logo from "../assets/logo1.png";
 import RightCoverBg from "../assets/reception.png";
-
-const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{12,}$/;
 
 export default function SignUp() {
   const dispatch = useAppDispatch();
@@ -20,10 +23,9 @@ export default function SignUp() {
   const [passwordError, setPasswordError] = useState("");
 
   const validatePassword = (pwd: string) => {
-    if (!PASSWORD_PATTERN.test(pwd)) {
-      setPasswordError(
-        "Password must be at least 12 characters and include uppercase, lowercase, and a number"
-      );
+    const error = passwordPolicyError(pwd, { fullName, email });
+    if (error) {
+      setPasswordError(error);
       return false;
     }
     setPasswordError("");
@@ -111,7 +113,8 @@ export default function SignUp() {
                   className={`w-full px-4 py-3 border rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 placeholder-gray-400 ${
                     passwordError ? "border-red-500" : "border-gray-300"
                   }`}
-                  minLength={12}
+                  minLength={PASSWORD_MIN_LENGTH}
+                  maxLength={PASSWORD_MAX_LENGTH}
                   required
                   autoComplete="new-password"
                 />
@@ -127,7 +130,8 @@ export default function SignUp() {
                 <p className="text-red-600 text-sm mt-1">{passwordError}</p>
               ) : (
                 <p className="text-xs text-gray-500 mt-1">
-                  At least 12 characters with uppercase, lowercase, and a number.
+                  12 to 72 characters with uppercase, lowercase, a number, and a
+                  special character. Do not use your name or email.
                 </p>
               )}
             </div>

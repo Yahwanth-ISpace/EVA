@@ -78,7 +78,9 @@ export class RegisterDto {
   @ApiProperty({
     example: 'SecurePass1!word',
     minLength: 12,
-    description: 'At least 12 characters with upper, lower, and a number. Role is always OPERATOR.',
+    maxLength: 72,
+    description:
+      '12 to 72 characters with upper, lower, a number, and a special character. Must not contain the user name or email. Role is always OPERATOR.',
   })
   @IsString()
   @PasswordPolicy()
@@ -155,6 +157,35 @@ export class EncryptedRegisterDto {
   @ApiProperty({
     type: EncryptedCredentialsDto,
     description: 'Encrypts { fullName, email, password, ts, nonce }',
+  })
+  @ValidateNested()
+  @Type(() => EncryptedCredentialsDto)
+  credentials: EncryptedCredentialsDto;
+}
+
+export class ChangePasswordDto {
+  @ApiProperty({ example: 'CurrentPass1!word' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(256)
+  currentPassword: string;
+
+  @ApiProperty({
+    example: 'NewSecure1!word',
+    minLength: 12,
+    maxLength: 72,
+    description:
+      '12 to 72 characters with upper, lower, a number, and a special character. Must not contain the user name or email, and must not match a recent password.',
+  })
+  @IsString()
+  @PasswordPolicy()
+  newPassword: string;
+}
+
+export class EncryptedChangePasswordDto {
+  @ApiProperty({
+    type: EncryptedCredentialsDto,
+    description: 'Encrypts { currentPassword, newPassword, ts, nonce }',
   })
   @ValidateNested()
   @Type(() => EncryptedCredentialsDto)

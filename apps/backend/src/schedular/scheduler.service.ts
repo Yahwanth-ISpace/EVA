@@ -27,6 +27,7 @@ import {
   sabrinaApiBase,
   sabrinaVerificationCode,
 } from '../common/security/sabrina-config';
+import { getSabrinaSubscriptionKey } from '../common/security/sabrina-subscription-key';
 import { encryptSsnFields } from '../common/security/ssn';
 
 /** Default stale threshold (45 min) for recovering an agent stuck in IN_PROGRESS without an active call. */
@@ -503,7 +504,7 @@ export class SchedulerService implements OnModuleDestroy {
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'Ocp-Apim-Subscription-Key': process.env.SABRINA_SUBSCRIPTION_KEY,
+      'Ocp-Apim-Subscription-Key': await getSabrinaSubscriptionKey(),
     };
 
     try {

@@ -61,6 +61,13 @@ export default function Navbar() {
 
       {/* Right Side - Actions */}
       <div className="wrapper flex gap-3 items-center">
+        <button
+          type="button"
+          onClick={() => navigate("/change-password")}
+          className="text-sm font-semibold text-indigo-600 hover:underline"
+        >
+          Change password
+        </button>
         <Icon iconName="logout" iconColor="" size="sm" onClick={handleLogout} />
       </div>
     </nav>

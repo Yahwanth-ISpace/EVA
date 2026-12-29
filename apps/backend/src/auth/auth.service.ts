@@ -14,9 +14,10 @@ import { Role } from '../prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { MongoService } from '../mongo/mongo.service';
 import { AuditService } from '../audit/audit.service';
-import { RegisterDto, LoginDto } from './dto/auth.dto';
+import { RegisterDto, LoginDto, ChangePasswordDto } from './dto/auth.dto';
 import { BCRYPT_ROUNDS } from '../common/security/password';
 import { AccountApprovalService, AccountStatus } from './account-approval.service';
+import { PasswordSecurityService } from './password-security.service';
 import { CredentialEncryptionService } from './credential-encryption.service';
 import {
   ACCESS_MS,
@@ -37,6 +38,8 @@ type SessionUser = {
   lastName?: string | null;
   dob?: Date | null;
   payee?: Record<string, unknown> | null;
+  passwordChangeRequired?: boolean;
+  passwordChangeReason?: 'first-login' | 'expired' | null;
 };
 
 function splitOperatorName(fullName: string): {
@@ -82,6 +85,7 @@ export class AuthService {
     private approvals: AccountApprovalService,
     private audit: AuditService,
     private credentials: CredentialEncryptionService,
+    private passwords: PasswordSecurityService,
   ) {}
 
   /**
@@ -92,10 +96,16 @@ export class AuthService {
     const db = await this.prisma.client();
     const email = dto.email.trim().toLowerCase();
     const existingUser = await this.findByEmailAnyCase(dto.email);
+    const { firstName, lastName } = splitOperatorName(dto.fullName);
+    this.passwords.assertNewPassword(dto.password, {
+      email,
+      firstName,
+      lastName,
+      fullName: dto.fullName,
+    });
     const hashedPassword = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
 
     if (!existingUser) {
-      const { firstName, lastName } = splitOperatorName(dto.fullName);
       const created = await db.orm.User.create({
         email,
         password: hashedPassword,
@@ -105,6 +115,7 @@ export class AuthService {
         lastName,
       });
       const user = this.prisma.withIds(created) as { id: string };
+      await this.passwords.recordInitialPassword(user.id, hashedPassword, false);
       await this.approvals.setStatus(user.id, AccountStatus.PENDING);
       await this.audit.record({
         action: 'auth.register',
@@ -156,15 +167,75 @@ export class AuthService {
       );
     }
 
+    const passwordStatus = await this.passwords.statusFor(user.id, user.password);
+    user.passwordChangeRequired = passwordStatus.changeRequired;
+    user.passwordChangeReason = passwordStatus.reason;
+
     await this.audit.record({
       action: 'auth.login',
       outcome: 'success',
       actorId: user.id,
       actorRole: user.role,
+      detail: passwordStatus.changeRequired
+        ? { passwordChangeRequired: passwordStatus.reason }
+        : undefined,
       ...requestMeta(req),
     });
     const remember = dto.rememberMe === true;
     return this.issueSession(res, user, remember);
+  }
+
+  async changePassword(
+    userId: string,
+    dto: ChangePasswordDto,
+    res: Response,
+    req?: Request,
+  ) {
+    const user = await this.findById(userId);
+    if (!user) throw new UnauthorizedException('Session expired');
+
+    const currentOk = await bcrypt.compare(dto.currentPassword, user.password);
+    if (!currentOk) {
+      await this.audit.record({
+        action: 'auth.change-password',
+        outcome: 'failure',
+        actorId: user.id,
+        actorRole: user.role,
+        detail: { reason: 'invalid-current-password' },
+        ...requestMeta(req),
+      });
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+
+    if (dto.currentPassword === dto.newPassword) {
+      throw new ForbiddenException('Choose a password you have not used before.');
+    }
+
+    this.passwords.assertNewPassword(dto.newPassword, {
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+    });
+    await this.passwords.assertNotReused(user.id, dto.newPassword, user.password);
+
+    const hashedPassword = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    const db = await this.prisma.client();
+    await db.orm.User.where({ _id: user.id }).update({ password: hashedPassword });
+    await this.passwords.recordPasswordChange(user.id, hashedPassword, user.password);
+
+    user.password = hashedPassword;
+    user.passwordChangeRequired = false;
+    user.passwordChangeReason = null;
+
+    await this.audit.record({
+      action: 'auth.change-password',
+      outcome: 'success',
+      actorId: user.id,
+      actorRole: user.role,
+      ...requestMeta(req),
+    });
+
+    return this.issueSession(res, user, false);
   }
 
   async refresh(req: Request, res: Response) {
@@ -177,6 +248,7 @@ export class AuthService {
       await this.revokeRefresh(rotated.refresh);
       throw new UnauthorizedException('Session expired');
     }
+    await this.attachPasswordStatus(user);
     return this.issueSession(res, user, rotated.remember, rotated);
   }
 
@@ -201,8 +273,15 @@ export class AuthService {
   async session(userId: string) {
     const user = await this.findById(userId);
     if (!user || !(await this.isApproved(user))) throw new UnauthorizedException('Session expired');
+    await this.attachPasswordStatus(user);
     const csrfToken = randomBytes(32).toString('base64url');
     return { profileToken: this.signedProfile(user), csrfToken, setCsrf: csrfToken };
+  }
+
+  private async attachPasswordStatus(user: SessionUser) {
+    const status = await this.passwords.statusFor(user.id, user.password);
+    user.passwordChangeRequired = status.changeRequired;
+    user.passwordChangeReason = status.reason;
   }
 
   private async issueSession(
@@ -243,6 +322,8 @@ export class AuthService {
       lastName: user.lastName,
       email: user.email,
       role: user.role,
+      passwordChangeRequired: user.passwordChangeRequired === true,
+      passwordChangeReason: user.passwordChangeReason ?? null,
       ...(user.role === Role.OPERATOR && payeeId && { payeeId }),
     };
   }

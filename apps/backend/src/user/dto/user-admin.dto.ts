@@ -8,7 +8,11 @@ export class CreateUserDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: 'SecurePass1!word' })
+  @ApiProperty({
+    example: 'SecurePass1!word',
+    description:
+      'Temporary password. 12 to 72 characters with upper, lower, a number, and a special character. The user must change it at first login.',
+  })
   @IsString()
   @PasswordPolicy()
   password: string;

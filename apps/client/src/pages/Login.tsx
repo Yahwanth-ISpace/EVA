@@ -70,7 +70,9 @@ export default function Login() {
       const res = await dispatch(
         login(email, password, rememberMe, captchaToken, captchaAnswer.trim()),
       );
-      if (res?.user) {
+      if (res?.user?.passwordChangeRequired) {
+        navigate("/change-password");
+      } else if (res?.user) {
         navigate("/dashboard");
       }
     } catch {

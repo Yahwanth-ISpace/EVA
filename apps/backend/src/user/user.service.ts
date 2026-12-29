@@ -5,12 +5,14 @@ import { BCRYPT_ROUNDS } from '../common/security/password';
 import { CreateUserDto, UpdateUserProfileDto } from './dto/user-admin.dto';
 import { Role } from '../prisma/enums';
 import { AccountApprovalService, AccountStatus } from '../auth/account-approval.service';
+import { PasswordSecurityService } from '../auth/password-security.service';
 
 @Injectable()
 export class UserService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly approvals: AccountApprovalService,
+    private readonly passwords: PasswordSecurityService,
   ) {}
 
   async create(dto: CreateUserDto, createdBy?: string) {
@@ -22,16 +24,25 @@ export class UserService {
     if (existing) {
       throw new BadRequestException('A user with this email already exists');
     }
+    this.passwords.assertNewPassword(dto.password, {
+      email,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+    });
+    const hashedPassword = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
     const created = await db.orm.User.create({
       email,
-      password: await bcrypt.hash(dto.password, BCRYPT_ROUNDS),
+      password: hashedPassword,
       role: dto.role,
       firstName: dto.firstName ?? null,
       lastName: dto.lastName ?? null,
       dob: dto.dob ? new Date(dto.dob) : null,
     });
     const user = this.publicUser(created);
-    if (user.id) await this.approvals.setStatus(user.id, AccountStatus.APPROVED, createdBy);
+    if (user.id) {
+      await this.passwords.recordInitialPassword(user.id, hashedPassword, true);
+      await this.approvals.setStatus(user.id, AccountStatus.APPROVED, createdBy);
+    }
     return user;
   }
 

@@ -17,6 +17,7 @@ import SessionExpiredPage from "./pages/SessionExpired";
 import UnauthorizedPage from "./pages/UnauthorizedPage";
 
 import Layout from "./components/Layout";
+import ChangePassword from "./pages/ChangePassword";
 import Login from "./pages/Login";
 import SignUp from "./pages/SignUp";
 import type { AppDispatch, RootState } from "./redux/store";
@@ -31,6 +32,8 @@ function App() {
   );
   const [sessionReady, setSessionReady] = useState(false);
   const sessionValid = hasValidSession(user, isAuthenticated);
+  const mustChangePassword = Boolean(sessionValid && user?.passwordChangeRequired);
+  const signedInHome = mustChangePassword ? "/change-password" : "/dashboard";
 
   useEffect(() => {
     let active = true;
@@ -50,23 +53,29 @@ function App() {
         <Routes>
           <Route
             path="/"
-            element={<Navigate to={sessionValid ? "/dashboard" : "/login"} replace />}
+            element={<Navigate to={sessionValid ? signedInHome : "/login"} replace />}
           />
 
           {/* Signed-out auth screens */}
           <Route
             path="/login"
-            element={sessionValid ? <Navigate to="/dashboard" replace /> : <Login />}
+            element={sessionValid ? <Navigate to={signedInHome} replace /> : <Login />}
           />
           <Route
             path="/signup"
-            element={sessionValid ? <Navigate to="/dashboard" replace /> : <SignUp />}
+            element={sessionValid ? <Navigate to={signedInHome} replace /> : <SignUp />}
+          />
+          <Route
+            path="/change-password"
+            element={
+              sessionValid ? <ChangePassword /> : <Navigate to="/login" replace />
+            }
           />
           <Route
             path="/session-expired"
             element={
               sessionValid ? (
-                <Navigate to="/dashboard" replace />
+                <Navigate to={signedInHome} replace />
               ) : (
                 <SessionExpiredPage />
               )

@@ -17,6 +17,8 @@ export interface User {
   dob?: Date | null;
   role: UserRole;
   payeeId?: string; // present only if role === OPERATOR
+  passwordChangeRequired?: boolean;
+  passwordChangeReason?: "first-login" | "expired" | null;
 }
 
 // Payload returned after successful registration
